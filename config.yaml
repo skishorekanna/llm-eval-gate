@@ -1,0 +1,10 @@
+deterministic:
+  max_input_tokens: 1500
+  max_output_tokens: 500
+  max_latency_ms: 2000
+  block_on_pii: true
+
+probabilistic:
+  min_faithfulness_mean: 0.90
+  min_relevance_mean: 0.85
+  max_toxicity: 0.02
