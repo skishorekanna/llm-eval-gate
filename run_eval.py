@@ -10,6 +10,8 @@ from evaluators.deterministic import DeterministicResult, evaluate_deterministic
 from evaluators.llm_judge import JudgeResult, evaluate_llm_judge
 from gates.release_gate import GateReport, evaluate_release_gate
 
+from dotenv import load_dotenv
+load_dotenv()
 
 def load_jsonl(path: Path) -> List[dict]:
     cases: List[dict] = []
