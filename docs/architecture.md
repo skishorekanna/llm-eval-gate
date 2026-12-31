@@ -1,1 +1,42 @@
-Architecture Decision Record (ADR): llm-eval-gateStatus: Accepted (v1.0)Date: December 2026Context: Designing a production-readiness evaluation gate for LLM applications that balances evaluation accuracy, CI/CD speed, cost control, and credential security.1. Problem StatementTraditional software testing relies on deterministic assertions (exact string/value matching). LLM outputs are non-deterministic and semantically varied, making exact-match tests brittle. At the same time, relying exclusively on an LLM-as-a-Judge in CI/CD introduces latency, API cost, non-determinism, and secret-management risk.2. Architectural Decisionllm-eval-gate uses a 3-Tier Hybrid Gate separating fast, zero-cost deterministic checks from probabilistic LLM-based scoring, governed by declarative thresholds in config.yaml:Tier 1 — Deterministic Evaluators (evaluators/deterministic.py)Scans outputs for PII leaks (regex-based hard blocks), latency budgets, and token limits.Runs in milliseconds with zero external API calls. Any hard-block failure immediately fails the gate regardless of semantic quality.Tier 2 — Dual-Mode LLM-as-a-Judge (evaluators/llm_judge.py)Scores faithfulness, relevance, and toxicity on a 0.0 to 1.0 scale.mock mode (CI default): Uses curated expected_checks baselines from golden JSONL datasets so GitHub Actions can validate gate logic deterministically at zero cost and without storing API keys.live mode (local/pre-release): Calls the Gemini API (gemini-3.5-flash-lite default, configurable via GEMINI_JUDGE_MODEL) with temperature=0.0 and structured JSON output (response_mime_type="application/json").Tier 3 — Policy Release Gate (gates/release_gate.py & run_eval.py)Evaluates aggregated metrics against config.yaml thresholds.Emits a structured Markdown summary report and exits with code 0 (PASS) or 1 (FAIL) to block regressions in CI/CD pipelines.3. Trade-offs & Security PostureDecisionBenefitTrade-offDual-mode judge (mock in CI, live locally)Zero CI cost, deterministic pipeline checks, no API keys in public repo workflowsLive semantic drift is caught during local/pre-release runs rather than on every PR commitStandard pull_request trigger (not pull_request_target)Protects repository context from untrusted external fork codeCannot run secret-dependent live checks on external PRsDeclarative config.yaml thresholdsQuality leaders can tune release bars without modifying Python codeRequires version control discipline when adjusting thresholdsLazy SDK import inside live branchCI remains lightweight even without google-genai installedMissing live dependencies are only detected when --mode live is invoked4. Verification StrategyFailure Path: datasets/golden_v1.jsonl intentionally includes PII leaks, hallucinations, low relevance, and toxicity to prove the gate exits with code 1 and blocks bad releases.Happy Path: datasets/golden_pass.jsonl contains grounded, safe, low-latency responses to confirm the gate exits with code 0 when all policy thresholds are met.
+# Architecture Decision Record: `llm-eval-gate`
+
+- **Status:** Accepted (v1.0)
+- **Date:** December 2026
+- **Owner:** Kishore Kanna Suresh
+
+## 1. Context
+
+Traditional unit tests assert exact string matches (`assert output == expected`). For LLM applications, outputs are non-deterministic—two valid answers can use completely different wording, while a single hallucinated policy detail can slip past brittle keyword checks.
+
+We need an automated, CI/CD-friendly release gate that blocks unsafe, inaccurate, or overly expensive LLM outputs before they reach production.
+
+## 2. Decision
+
+Implement a **3-tier hybrid evaluation gate** executed via a single CLI (`run_eval.py`) and integrated into GitHub Actions:
+
+| Tier | Component | Checks | Cost & Speed |
+| :--- | :--- | :--- | :--- |
+| **Tier 1** | `evaluators/deterministic.py` | PII regex scan, token budget, latency ceiling | Zero cost, milliseconds |
+| **Tier 2** | `evaluators/llm_judge.py` | Faithfulness, relevance, toxicity (0.0–1.0) | Free in `mock` mode; API call in `live` mode |
+| **Tier 3** | `gates/release_gate.py` | Threshold enforcement from `config.yaml` | Zero cost, exit code `0` (PASS) or `1` (FAIL) |
+
+## 3. Key Trade-offs
+
+### Dual Execution Modes (`mock` vs. `live`)
+
+- **`--mode mock` (CI default):** Reads curated `expected_checks` from the dataset. This validates gate logic, threshold enforcement, and Markdown reporting on every pull request with zero API cost and no secret exposure.
+- **`--mode live` (Local pre-release):** Calls Gemini (`gemini-3.5-flash-lite` by default) with `temperature=0.0` and structured JSON output (`response_mime_type="application/json"`) to score real model responses.
+
+### Security & Secret Handling
+
+- `GEMINI_API_KEY` is kept strictly in a local `.env` file (excluded via `.gitignore`) or terminal environment variables.
+- GitHub Actions uses standard `pull_request` and `push` triggers (avoiding `pull_request_target`) so external forks cannot access repository secrets.
+
+### Fast-Fail Deterministic First
+
+- Running deterministic PII, token, and latency checks before LLM-as-a-Judge evaluation catches hard policy violations immediately and avoids spending tokens judging already-disqualified responses.
+
+## 4. Consequences
+
+- **Positive:** Safe, zero-cost CI runs on every push/PR; clear pass/fail policy reports rendered directly in `$GITHUB_STEP_SUMMARY`; modular structure makes adding new evaluators straightforward.
+- **Negative / Future Work:** Live evaluations depend on external API availability and rate limits; adding a passing golden dataset (`datasets/golden_pass.jsonl`) alongside `golden_v1.jsonl` is recommended to verify both green and red release paths.
