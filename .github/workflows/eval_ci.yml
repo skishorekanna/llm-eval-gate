@@ -1,0 +1,27 @@
+name: llm-eval-gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: pytest
+
+      - name: Run eval gate (mock mode)
+        run: |
+          python run_eval.py --dataset datasets/golden_v1.jsonl --mode mock >> $GITHUB_STEP_SUMMARY
